@@ -71,6 +71,7 @@ __asm__(".section .text\n"
 #define PI_RESET ((volatile u32 *)0xCC003024)
 static u8 bounce[0x10000] __attribute__((aligned(32)));
 static u32 di_last_sr;
+static u32 di_tmo = 50000000u;   /* vueltas de espera de un comando DI */
 
 /* comando DI cifrado con semilla 1; dir 0 = lectura (DMA al procesador), 1 = escritura */
 static bool di_cmd(u32 op, u32 w1, u32 w2, void *buf, u32 len, int dir)
@@ -85,12 +86,28 @@ static bool di_cmd(u32 op, u32 w1, u32 w2, void *buf, u32 len, int dir)
     __asm__ volatile("sync" ::: "memory");
     DI[7] = 3 | (dir ? 4 : 0);
     __asm__ volatile("sync" ::: "memory");
-    for (u32 n = 0; n < 50000000u; n++)
+    for (u32 n = 0; n < di_tmo; n++)
         if (!(DI[7] & 1)) {
             di_last_sr = DI[0];
             if (!dir) DCInvalidateRange(buf, len);
             return !(di_last_sr & 0x04);  /* DEINT = error del dispositivo */
         }
+    di_last_sr = 0xFFFFFFFF;
+    return false;
+}
+
+/* comando DI inmediato, sin DMA (lo usa la biblioteca de Sega para el Execute 0xAB de la media board) */
+static bool di_imm(u32 op, u32 w1, u32 w2)
+{
+    DI[0] = 0x54;
+    DI[2] = ((1u << 16) | op) ^ key_a;
+    DI[3] = w1 ^ key_b;
+    DI[4] = w2 ^ key_c;
+    __asm__ volatile("sync" ::: "memory");
+    DI[7] = 1;
+    __asm__ volatile("sync" ::: "memory");
+    for (u32 n = 0; n < di_tmo; n++)
+        if (!(DI[7] & 1)) { di_last_sr = DI[0]; return !(di_last_sr & 0x04); }
     di_last_sr = 0xFFFFFFFF;
     return false;
 }
@@ -573,8 +590,129 @@ static u8 pad_trl[4], pad_trr[4];
 
 static int in_game;
 static void cab_update(void);
+/* ---------------------------------------------------------------- envio nuevo desde la Pi
+ * La NetDIMM no puede reiniciar la Triforce por si sola: es el programa quien debe hacerlo. Cada ~0,5 s se lee la
+ * cabecera de la imagen en la DIMM; si las lecturas fallan varias veces seguidas o la cabecera cambia, es que la Pi
+ * esta subiendo otro juego: reinicio en caliente (como encender), SegaBoot arranca y carga lo que llegue. */
+static u32 mb_reads, mb_errs, mb_changes;
+/* Buzon de la NetDIMM (como Mario Kart GP, biblioteca de Sega 0x80251640/0x802503b4/0x8024ff28):
+ *  - leer 32 bytes en 0x80000040: tamano de la DIMM (LE) + "GCAM"; si no esta, escribir 01 00 .. y reintentar
+ *  - parametro del Execute: 1 si el bit 0x100 del u16 LE de 0x80000000 esta a 0
+ *  - buzon = tamano - 0x700000: +0x00 peticiones de la NetDIMM, +0x20 respuestas del juego
+ *  - cada sondeo: Execute (DI 0xAB, (param<<8)|0xAB, 0, 4) y leer 32 bytes del buzon; u16 LE en +2 != 0 y sin el
+ *    bit 0x80 del byte 3 = peticion. El paquete 7 (modo host, lo manda la Pi antes de enviar) hace que el juego
+ *    conteste y llame a OSResetSystem. */
+static u8 bz_buf[32] __attribute__((aligned(32)));
+static int bz_st;           /* 0 preparando, 1 sondeando, -1 desactivado (el lector no contesta) */
+static u32 bz_base, bz_param, bz_try, bz_n, bz_pk;
+static u8 bz_last[8];
+
+static bool bz_exec(void) { return di_imm((bz_param << 8) | 0xAB, 0, 4); }
+
+static void bz_poll(void)
+{
+    if (bz_st < 0) return;
+    u32 old = di_tmo;
+    di_tmo = 3000000u;
+    bool ok = true;
+    if (bz_st == 0) {
+        memset(bz_buf, 0, 32);
+        if (!(ok = di_read(0x80000000u, 32, bz_buf))) goto fin;
+        bz_param = ((bz_buf[0] | bz_buf[1] << 8) & 0x100) ? 0 : 1;
+        memset(bz_buf, 0, 32);
+        if (!(ok = di_read(0x80000040u, 32, bz_buf))) goto fin;
+        if (!memcmp(bz_buf + 4, "GCAM", 4)) {
+            u32 sz = bz_buf[0] | bz_buf[1] << 8 | bz_buf[2] << 16 | (u32)bz_buf[3] << 24;
+            bz_base = sz - 0x700000u;
+            bz_st = 1;
+        } else {
+            memset(bz_buf, 0, 32); bz_buf[0] = 1;
+            ok = di_write(0x80000040u, 32, bz_buf);
+            if (++bz_try > 20) bz_st = -2;
+        }
+        goto fin;
+    }
+    if (!(ok = bz_exec())) goto fin;
+    memset(bz_buf, 0, 32);
+    if (!(ok = di_read(bz_base, 32, bz_buf))) goto fin;
+    bz_n++;
+    if ((bz_buf[2] | bz_buf[3]) && !(bz_buf[3] & 0x80)) {
+        bz_pk++;
+        memcpy(bz_last, bz_buf, 8);
+        /* respuesta: la misma cabecera con el bit 0x80 del byte 3, como los manejadores de Sega */
+        static u8 rsp[32] __attribute__((aligned(32)));
+        memset(rsp, 0, 32);
+        rsp[0] = bz_buf[0]; rsp[1] = bz_buf[1]; rsp[2] = bz_buf[2]; rsp[3] = bz_buf[3] | 0x80;
+        for (int t = 0; t < 10; t++) {         /* esperar a que la casilla de respuestas este libre */
+            bz_exec();
+            memset(bz_buf, 0, 32);
+            if (!di_read(bz_base + 0x20, 32, bz_buf) || !(bz_buf[2] | bz_buf[3])) break;
+        }
+        bz_exec();
+        di_write(bz_base + 0x20, 32, rsp);
+        bz_exec();
+        printf("\x1b[2J\x1b[3;3H La NetDIMM pide reiniciar (paquete %02x %02x %02x %02x %02x %02x %02x %02x)\n"
+               "   reiniciando...\n", bz_last[0], bz_last[1], bz_last[2], bz_last[3], bz_last[4], bz_last[5],
+               bz_last[6], bz_last[7]);
+        for (int i = 0; i < 90; i++) VIDEO_WaitVSync();
+        SYS_ResetSystem(SYS_HOTRESET, 0, 0);
+    }
+fin:
+    di_tmo = old;
+    if (!ok) bz_st = -1;
+}
+
+/* boton de reset de la GameCube: la media board lo "pulsa" cuando la NetDIMM pide reiniciar (los juegos lo atienden) */
+static volatile int rst_flag;
+static u32 rst_seen;
+static void rst_cb(u32 irq, void *ctx) { (void)irq; (void)ctx; rst_flag = 1; }
+static void mb_watch(void)
+{
+    static u8 buf[32] __attribute__((aligned(32)));
+    static int rst_prev = -1;
+    int down = SYS_ResetButtonDown() ? 1 : 0;
+    if (rst_prev < 0) rst_prev = down;    /* solo cuenta el cambio: la linea podria estar fija en la Triforce */
+    int edge = down && !rst_prev;
+    rst_prev = down;
+    /* tapa del lector (DICVR): la media board la "abre" cuando la NetDIMM pide reiniciar; la biblioteca de Sega
+     * (manejador de interrupciones del lector de Mario Kart GP) lo atiende reiniciandose */
+    static int cvr_init, cvr_prev;
+    u32 cvr = DI[1];
+    if (!cvr_init) { DI[1] = 4; cvr_prev = cvr & 1; cvr_init = 1; cvr = DI[1]; }
+    int cover = (cvr & 4) || ((cvr & 1) && !cvr_prev);
+    cvr_prev = cvr & 1;
+    if (cover) rst_seen |= 0x100;
+    if (rst_flag || edge || cover) {
+        rst_seen++;
+        printf("\x1b[2J\x1b[3;3H Reset pedido por la NetDIMM (%s): reiniciando...\n", cover ? "tapa" : "boton");
+        VIDEO_WaitVSync(); VIDEO_WaitVSync();
+        SYS_ResetSystem(SYS_HOTRESET, 0, 0);
+    }
+    static u8 base[32];
+    static int have, frames, errrow, chrow;
+    if (++frames < 30) return;
+    frames = 0;
+    memset(buf, 0, sizeof(buf));
+    mb_reads++;
+    int bad = 0;
+    if (!di_read(0, 32, buf)) { mb_errs++; errrow++; }
+    else {
+        errrow = 0;
+        if (!have) { memcpy(base, buf, 32); have = 1; }
+        else if (memcmp(base, buf, 32)) { mb_changes++; bad = 1; }
+    }
+    bz_poll();
+    chrow = bad ? chrow + 1 : 0;
+    if (errrow >= 3 || chrow >= 2) {
+        printf("\x1b[2J\x1b[3;3H La Pi esta enviando otro juego: reiniciando...\n");
+        VIDEO_WaitVSync(); VIDEO_WaitVSync();
+        SYS_ResetSystem(SYS_HOTRESET, 0, 0);
+    }
+}
+
 static void input_poll_cb(void)
 {
+    mb_watch();
     jvs_poll();
     PAD_ScanPads();
     for (int i = 0; i < 4; i++) {
@@ -862,7 +1000,10 @@ static int menu(void)
                        jvs_ok ? "si" : "no", jvs_stage, jvs_analog ? "si" : "no",
                        r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8], r[9], r[10], r[11],
                        jvs_sys, jvs_p1[0], jvs_p1[1]);
-                printf("\x1b[5;1H  SI: bien %u  sin respuesta %u  rechazados %u    ", jvs_nok, jvs_nto, jvs_nrej);
+                printf("\x1b[5;1H  SI %u/%u/%u  DIMM %u/%u/%u  RST %u/%08x  CVR %x   ", jvs_nok, jvs_nto, jvs_nrej, mb_reads, mb_errs, mb_changes, rst_seen, *(volatile u32 *)0xCC003000, DI[1]);
+                printf("\x1b[27;1H  BZ %d p%u %08x  %u/%u  [%02x %02x %02x %02x %02x %02x %02x %02x]   ", bz_st, bz_param, bz_base, bz_n, bz_pk,
+                       bz_last[0], bz_last[1], bz_last[2], bz_last[3], bz_last[4], bz_last[5], bz_last[6], bz_last[7]);
+
             }
             int pressed = b & ~prev;
             if (b && b == prev && ++delay > 20) { pressed = b; delay = 16; }
@@ -1045,6 +1186,7 @@ int main(void)
     tf_mark("video ok");
     printf("\n  mame2003 Triforce: arrancando\n  PAD_Init...\n");
     PAD_Init();
+    SYS_SetResetCallback(rst_cb);
     SI_DisablePolling(0x80000000); /* canal 0 = placa base: sin sondeo de mando (Sega no lo sondea) */
     tf_mark("jvs_init");
     printf("  jvs_init...\n");
