@@ -237,9 +237,13 @@ static const DISC_INTERFACE dimm_io = {
 static u32 si_out[32] __attribute__((aligned(32)));
 static u32 si_in[32] __attribute__((aligned(32)));
 static volatile int si_done;
+static int si_busy;
+static u64 si_t0;
+static u32 jvs_nok, jvs_nto, jvs_nrej;   /* respuestas recibidas, plazos vencidos, envios rechazados */
 static void si_cb(s32 chan, u32 type) { (void)chan; (void)type; si_done = 1; }
 
-static int jvs_transfer(const u8 *frame, u8 len)
+/* lanza un paquete 0x70 (comando 0x40 = JVS) sin esperar: la respuesta se recoge con jvs_wait / jvs_poll */
+static int jvs_start(const u8 *frame, u8 len)
 {
     u8 *o = (u8 *)si_out;
     memset(si_out, 0, sizeof(si_out));
@@ -251,9 +255,26 @@ static int jvs_transfer(const u8 *frame, u8 len)
     { u8 sum = 0; for (int i = 0; i < 127; i++) sum += o[i]; o[127] = (u8)~sum; }
     DCFlushRange(si_out, sizeof(si_out));
     si_done = 0;
-    if (!SI_Transfer(SI_CHAN0, si_out, 128, si_in, 128, si_cb, 0)) return 0;
-    for (int i = 0; i < 2000000 && !si_done; i++) ;
-    return si_done;
+    if (!SI_Transfer(SI_CHAN0, si_out, 128, si_in, 128, si_cb, 0)) { jvs_nrej++; return 0; }
+    si_busy = 1; si_t0 = gettime();
+    return 1;
+}
+
+/* 1 = respuesta lista, 0 = sigue en curso, -1 = plazo vencido (300 ms) */
+static int jvs_check(void)
+{
+    if (!si_busy) return -1;
+    if (si_done) { si_busy = 0; jvs_nok++; return 1; }
+    if (ticks_to_millisecs(gettime() - si_t0) > 300) { si_busy = 0; jvs_nto++; return -1; }
+    return 0;
+}
+
+static int jvs_transfer(const u8 *frame, u8 len)
+{
+    if (si_busy) { int r; while (!(r = jvs_check())) ; }
+    if (!jvs_start(frame, len)) return 0;
+    int r; while (!(r = jvs_check())) ;
+    return r > 0;
 }
 
 static int jvs_unescape(const u8 *s, int n, u8 *d, int cap)
@@ -282,18 +303,9 @@ static void jvs_init(void)
     jvs_transfer(addr, sizeof(addr));
 }
 
-static void jvs_poll(void)
+static void jvs_parse(void)
 {
-    static int fails;
-    if (!jvs_ok && ++fails >= 120) { fails = 0; jvs_init(); }
-    /* 20 02 02: switches 2 jugadores x 2 bytes; 22 04: 4 canales analogicos */
-    u8 f[16] = {0xE0, 0x01, 0x06, 0x20, 0x02, 0x02, 0x22, 0x04};
-    u8 sum = 0;
-    for (int i = 1; i < 8; i++) sum += f[i];
-    f[8] = sum;
-    jvs_ok = 0; jvs_stage = 1;
-    if (!jvs_transfer(f, 9)) return;
-    jvs_stage = 2;
+    jvs_ok = 0; jvs_stage = 2;
     const u8 *r = (const u8 *)si_in;
     if (r[0] != 0x01 || r[2] != 0x40 || r[4] != 0xE0) return;
     jvs_stage = 3;
@@ -309,6 +321,18 @@ static void jvs_poll(void)
         /* Dolphin devuelve 0x8000 fijo en todos: sin volante real */
         if (!(jvs_an[0] == 0x8000 && jvs_an[1] == 0x8000 && jvs_an[2] == 0x8000)) jvs_analog = 1;
     }
+}
+
+static void jvs_poll(void)
+{
+    static int fails;
+    /* 20 02 02: switches 2 jugadores x 2 bytes; 22 04: 4 canales analogicos */
+    static const u8 f[9] = {0xE0, 0x01, 0x06, 0x20, 0x02, 0x02, 0x22, 0x04, 0x01 + 0x06 + 0x20 + 0x02 + 0x02 + 0x22 + 0x04};
+    int r = jvs_check();
+    if (r == 0) return;                   /* la anterior sigue en curso */
+    if (r > 0) jvs_parse(); else { jvs_ok = 0; jvs_stage = 1; }
+    if (!jvs_ok && ++fails >= 120) { fails = 0; jvs_init(); }
+    jvs_start(f, 9);
 }
 
 /* ---------------------------------------------------------------- libretro: callbacks */
@@ -838,6 +862,7 @@ static int menu(void)
                        jvs_ok ? "si" : "no", jvs_stage, jvs_analog ? "si" : "no",
                        r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8], r[9], r[10], r[11],
                        jvs_sys, jvs_p1[0], jvs_p1[1]);
+                printf("\x1b[5;1H  SI: bien %u  sin respuesta %u  rechazados %u    ", jvs_nok, jvs_nto, jvs_nrej);
             }
             int pressed = b & ~prev;
             if (b && b == prev && ++delay > 20) { pressed = b; delay = 16; }

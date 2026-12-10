@@ -11,7 +11,7 @@ No incluye ROMs, BIOS, SegaBoot ni imágenes.
 | Dónde | Resultado |
 |---|---|
 | Dolphin (modo Triforce) | Menú y juegos (Out Run, Hang-On, Pole Position, Chase H.Q....) con mandos |
-| Placa real | Llega al menú leyendo las ROMs de la DIMM. Mandos JVS corregidos, pendientes de probar |
+| Placa real | Menú con las ROMs de la DIMM y mandos JVS del mueble (volante analógico incluido). Juegos sin probar aún |
 
 ## Lo aprendido en la placa real
 - **Apploader y `boot.id` de Type 1** (`tools/tf_type1.py`): con los de GameCube se queda en "Now loading".
@@ -20,8 +20,11 @@ No incluye ROMs, BIOS, SegaBoot ni imágenes.
   antes de que libogc borre esa zona. Ojo: la placa entra en **modo real** (hay que usar direcciones físicas) y
   `PPCEarlyInit` invalida la caché sin volcarla (hace falta `dcbf`).
 - **JVS**: el paquete SI 0x70 a la placa base lleva una suma de control en el byte 127 (`~` suma de los bytes 0-126).
-  Sin ella la placa contesta todo a ceros. Dolphin no la comprueba.
+  Sin ella la placa contesta todo a ceros. Dolphin no la comprueba. Además la transferencia (128 bytes de ida y
+  128 de vuelta) tarda varios milisegundos: se lanza sin esperar y la respuesta se recoge en el cuadro siguiente.
 - Nuestro programa no atiende la petición de reinicio de la NetDIMM: tras cada envío hay que apagar y encender.
+  Al apagar, la DIMM se vacía: conviene ponerlo como juego por defecto de la DIMM en la WiPi para que la Pi lo
+  envíe sola al encender.
 
 ## Compilar
 - `patches/mame2003Wii-triforce.patch`: cambios al núcleo sobre netux79/mame2003Wii `cf060a2` (plataforma `ngc`,
