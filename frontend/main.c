@@ -372,7 +372,7 @@ static bool env_cb(unsigned cmd, void *data)
     case RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY: *(const char **)data = sysdir; return true;
     case RETRO_ENVIRONMENT_GET_VARIABLE: {
         struct retro_variable *v = data;
-        if (!strcmp(v->key, "mame2003-frameskip")) v->value = "0";
+        if (!strcmp(v->key, "mame2003-frameskip")) v->value = "-1";   /* automatico */
         else if (!strcmp(v->key, "mame2003-skip_disclaimer")) v->value = "enabled";
         else if (!strcmp(v->key, "mame2003-skip_warnings")) v->value = "enabled";
         else if (!strcmp(v->key, "mame2003-sample_rate")) v->value = "48000";
@@ -394,7 +394,10 @@ static void *xfb;
 static void *gp_fifo;
 static u16 *tex;                 /* 512x512 RGB565 en baldosas 4x4 */
 static GXTexObj texobj;
-static int tex_w, tex_h, have_frame;
+static int tex_w, tex_h, tex_scan = -1, have_frame;
+extern int tf_auto_level, tf_speed_pct, tf_drawn_fps;
+static u32 tf_drawn;   /* cuadros pintados (para el indicador del MAME) */
+static u8 vf_sharp[7] = {0, 0, 0, 63, 0, 0, 0};   /* copia sin filtro vertical (coeficientes de 6 bits: 64 = 0) */
 
 /* contador de fps: cuadros pintados por segundo; la GPU lo dibuja como una textura
    pequena (32x8 RGB565) encima del juego, en la esquina superior izquierda */
@@ -470,30 +473,70 @@ static void video_cb(const void *data, unsigned w, unsigned h, size_t pitch)
                 }
         }
     DCFlushRange(tex, tw * th * 2);
-    if (tw != tex_w || th != tex_h) {
-        tex_w = tw; tex_h = th;
+    tf_drawn++;
+    /* horizontales de hasta 240 lineas: pixel exacto, cada linea al doble y scanlines; el resto como antes */
+    int scan = !(rotation & 1) && h <= 240;
+    if (tw != tex_w || th != tex_h || scan != tex_scan) {
+        tex_w = tw; tex_h = th; tex_scan = scan;
         GX_InitTexObj(&texobj, tex, tw, th, GX_TF_RGB565, GX_CLAMP, GX_CLAMP, GX_FALSE);
-        GX_InitTexObjLOD(&texobj, GX_LINEAR, GX_LINEAR, 0, 0, 0, GX_FALSE, GX_FALSE, GX_ANISO_1);
+        GX_InitTexObjLOD(&texobj, scan ? GX_NEAR : GX_LINEAR, scan ? GX_NEAR : GX_LINEAR, 0, 0, 0, GX_FALSE, GX_FALSE, GX_ANISO_1);
     }
     have_frame = 1;
-    tex_w = tw; tex_h = th;
     /* recorta al area util (w,h) */
     static float u1, v1;
     u1 = (float)w / tw; v1 = (float)h / th;
     GX_InvalidateTexAll();
     GX_LoadTexObj(&texobj, GX_TEXMAP0);
     GX_SetViewport(0, 0, rmode->fbWidth, rmode->efbHeight, 0, 1);
+    GX_SetCopyFilter(rmode->aa, rmode->sample_pattern, GX_TRUE, scan ? vf_sharp : rmode->vfilter);
+    float ytop = 1, ybot = -1, xr = 1;
+    /* verticales (girados, o mas altos que anchos): proporcion 3:4 en la pantalla 4:3, centrados con bandas
+       negras a los lados (ancho 9/16), sin estirar en horizontal */
+    if ((rotation & 1) || h > w) {
+        xr = 0.5625f;
+        GX_SetCopyClear((GXColor){0, 0, 0, 0xff}, 0x00ffffff);
+    }
+    if (scan) {   /* 2 lineas de pantalla por linea del juego, centrado en vertical */
+        float hh = (float)(2 * h) / rmode->efbHeight;
+        ytop = hh; ybot = -hh;
+        GX_SetCopyClear((GXColor){0, 0, 0, 0xff}, 0x00ffffff);
+    }
     GX_Begin(GX_QUADS, GX_VTXFMT0, 4);
     /* esquinas en pantalla (-1..1) con la textura rotada segun 'rotation' (en sentido antihorario) */
     float uv[4][2] = {{0, 0}, {u1, 0}, {u1, v1}, {0, v1}};
-    float pos[4][2] = {{-1, 1}, {1, 1}, {1, -1}, {-1, -1}};
+    float pos[4][2] = {{-xr, ytop}, {xr, ytop}, {xr, ybot}, {-xr, ybot}};
     for (int i = 0; i < 4; i++) {
         int k = (i + 4 - rotation) & 3;
         GX_Position2f32(pos[i][0], pos[i][1]);
         GX_TexCoord2f32(uv[k][0], uv[k][1]);
     }
     GX_End();
-    draw_fps();
+    if (scan) {
+        /* oscurece la segunda linea de pantalla de cada linea del juego (negro al 60 %):
+           textura 4x4 de rayas (filas 1 y 3 negras semitransparentes) repetida en vertical */
+        static u16 scantex[16] __attribute__((aligned(32)));
+        static GXTexObj scanobj;
+        static int scan_init;
+        if (!scan_init) {
+            for (int i = 0; i < 16; i++) scantex[i] = ((i / 4) & 1) ? 0x4000 : 0x0000;  /* RGB5A3: alfa 4/7, negro */
+            DCFlushRange(scantex, sizeof(scantex));
+            GX_InitTexObj(&scanobj, scantex, 4, 4, GX_TF_RGB5A3, GX_REPEAT, GX_REPEAT, GX_FALSE);
+            GX_InitTexObjLOD(&scanobj, GX_NEAR, GX_NEAR, 0, 0, 0, GX_FALSE, GX_FALSE, GX_ANISO_1);
+            scan_init = 1;
+        }
+        GX_InvalidateTexAll();
+        GX_LoadTexObj(&scanobj, GX_TEXMAP0);
+        GX_SetBlendMode(GX_BM_BLEND, GX_BL_SRCALPHA, GX_BL_INVSRCALPHA, GX_LO_CLEAR);
+        float vr = h / 2.0f;   /* 4 filas de textura = 2 lineas del juego */
+        GX_Begin(GX_QUADS, GX_VTXFMT0, 4);
+        GX_Position2f32(-1, ytop); GX_TexCoord2f32(0, 0);
+        GX_Position2f32(1, ytop); GX_TexCoord2f32(1, 0);
+        GX_Position2f32(1, ybot); GX_TexCoord2f32(1, vr);
+        GX_Position2f32(-1, ybot); GX_TexCoord2f32(0, vr);
+        GX_End();
+        GX_SetTevOp(GX_TEVSTAGE0, GX_REPLACE);
+        GX_SetBlendMode(GX_BM_NONE, GX_BL_ONE, GX_BL_ZERO, GX_LO_CLEAR);
+    }
     GX_DrawDone();
     GX_CopyDisp(xfb, GX_TRUE);
     GX_Flush();
@@ -595,6 +638,27 @@ static void cab_update(void);
  * cabecera de la imagen en la DIMM; si las lecturas fallan varias veces seguidas o la cabecera cambia, es que la Pi
  * esta subiendo otro juego: reinicio en caliente (como encender), SegaBoot arranca y carga lo que llegue. */
 static u32 mb_reads, mb_errs, mb_changes;
+/* Reinicio de la placa SIN reiniciar el lector (bit 2 del registro PI 0xCC003024 a 1).
+ * SYS_HOTRESET de libogc (y el hot reset del SDK) ponen ese bit a 0 y reinician tambien el lector, y entonces
+ * SegaBoot puede decir "media board is not found" o quedarse en negro. Mario Kart GP, al recibir otro juego,
+ * escribe 7 (nada en reinicio) y recarga sin tocar el lector. Aqui: esperar a que el lector este libre,
+ * apagar el video y bajar solo los bits de sistema (0 y 1). */
+static void tf_reboot(void)
+{
+    for (u32 n = 0; n < 50000000u && (DI[7] & 1); n++) ;
+    u32 msr;
+    __asm__ volatile("mfmsr %0; rlwinm %0,%0,0,17,15; mtmsr %0" : "=r"(msr));   /* sin interrupciones */
+    *(volatile u16 *)0xCC002002 = 0;      /* VI apagado, como el SDK */
+    PI_RESET[0] = 7;
+    __asm__ volatile("sync" ::: "memory");
+    for (u32 n = 0; n < 100000u; n++) __asm__ volatile("nop");
+    PI_RESET[0] = 4;                      /* sistema en reinicio, lector intacto */
+    __asm__ volatile("sync" ::: "memory");
+    for (u32 n = 0; n < 20000000u; n++) __asm__ volatile("nop");
+    SYS_ResetSystem(SYS_HOTRESET, 0, 0);  /* respaldo: el reinicio de libogc (el que funciono el 10-dic) */
+    for (;;) ;
+}
+
 /* Buzon de la NetDIMM (como Mario Kart GP, biblioteca de Sega 0x80251640/0x802503b4/0x8024ff28):
  *  - leer 32 bytes en 0x80000040: tamano de la DIMM (LE) + "GCAM"; si no esta, escribir 01 00 .. y reintentar
  *  - parametro del Execute: 1 si el bit 0x100 del u16 LE de 0x80000000 esta a 0
@@ -637,6 +701,10 @@ static void bz_poll(void)
     if (!(ok = di_read(bz_base, 32, bz_buf))) goto fin;
     bz_n++;
     if ((bz_buf[2] | bz_buf[3]) && !(bz_buf[3] & 0x80)) {
+        /* Cualquier peticion reinicia (asi funciono el 10-dic con mame-buzon1); solo se ignora la 0x17
+         * (set_time_hack de timehack.py, cada 5 min), venga en el byte 2 o en el 3. El filtro "solo el
+         * manejador 7 del grupo 0" de Mario Kart no reaccionaba al envio de la Pi (20-dic). */
+        bool rst = bz_buf[2] != 0x17 && (bz_buf[3] & 0x7F) != 0x17;
         bz_pk++;
         memcpy(bz_last, bz_buf, 8);
         /* respuesta: la misma cabecera con el bit 0x80 del byte 3, como los manejadores de Sega */
@@ -651,11 +719,12 @@ static void bz_poll(void)
         bz_exec();
         di_write(bz_base + 0x20, 32, rsp);
         bz_exec();
+        if (!rst) goto fin;
         printf("\x1b[2J\x1b[3;3H La NetDIMM pide reiniciar (paquete %02x %02x %02x %02x %02x %02x %02x %02x)\n"
                "   reiniciando...\n", bz_last[0], bz_last[1], bz_last[2], bz_last[3], bz_last[4], bz_last[5],
                bz_last[6], bz_last[7]);
         for (int i = 0; i < 90; i++) VIDEO_WaitVSync();
-        SYS_ResetSystem(SYS_HOTRESET, 0, 0);
+        tf_reboot();
     }
 fin:
     di_tmo = old;
@@ -686,7 +755,7 @@ static void mb_watch(void)
         rst_seen++;
         printf("\x1b[2J\x1b[3;3H Reset pedido por la NetDIMM (%s): reiniciando...\n", cover ? "tapa" : "boton");
         VIDEO_WaitVSync(); VIDEO_WaitVSync();
-        SYS_ResetSystem(SYS_HOTRESET, 0, 0);
+        tf_reboot();
     }
     static u8 base[32];
     static int have, frames, errrow, chrow;
@@ -706,7 +775,7 @@ static void mb_watch(void)
     if (errrow >= 3 || chrow >= 2) {
         printf("\x1b[2J\x1b[3;3H La Pi esta enviando otro juego: reiniciando...\n");
         VIDEO_WaitVSync(); VIDEO_WaitVSync();
-        SYS_ResetSystem(SYS_HOTRESET, 0, 0);
+        tf_reboot();
     }
 }
 
@@ -761,25 +830,24 @@ static int pad_button(int port, unsigned id)
     return 0;
 }
 
-/* ---- esquema del mueble (jugador 1) ----
-   volante = izquierda/derecha (analogico si el juego lo tiene), palanca = arriba/abajo (o marchas),
-   acelerador = boton 1, freno = boton 2 (o los pedales analogicos del juego),
-   hundir START = moneda, soltar START = START.
-   Con START: freno + START = menu de MAME, acelerador + START = boton 3,
-   palanca abajo + START = boton 4, palanca arriba + START = volver al selector. */
+/* ---- mueble (jugador 1) ----
+   Cada mando llega al MAME por separado (nombres en el nucleo: libretro/joystick.c) y las combinaciones
+   estan en las asignaciones por defecto del MAME (inptport.c):
+     volante = izq/der (o eje analogico), acelerador = boton 1, freno = boton 2,
+     palanca arriba = boton 3, palanca abajo = boton 4, Start = Start y moneda,
+     palanca arriba/abajo + Start = arriba/abajo, freno + Start = menu del MAME,
+     acelerador + Start = salto de cuadros (auto, 0..5).
+   Aqui solo queda lo que el MAME no puede hacer: Start mantenido 3 s = volver al selector y, dentro
+   del menu del MAME, mover el cursor con repeticion lenta (acelerador = aceptar, freno = volver). */
 int tf_ui_active(void);
 int tf_game_controls(int *gear_mode, int gear_btns[4], int *ngears);
 
 static int want_exit;
-static int gctl, gear_mode, gear_btn[4], ngears, gear_idx, gear_hi;
-static int start_prev, start_mode, lever_prev, gas_prev = 1, brake_prev = 1;
+static int gctl, start_hold, gas_prev = 1, brake_prev = 1;
 static u32 vpad;                       /* bits = RETRO_DEVICE_ID_JOYPAD_* */
 static u32 at_pad;                     /* pulsaciones del modo de prueba automatica */
 static u8 pulse[16];                   /* cuadros que queda pulsado cada boton */
 static int wheel_v, gas_v, brake_v;    /* -32767..32767 y 0..32767 */
-static const u8 btn_id[9] = { 0, RETRO_DEVICE_ID_JOYPAD_B, RETRO_DEVICE_ID_JOYPAD_Y, RETRO_DEVICE_ID_JOYPAD_X,
-    RETRO_DEVICE_ID_JOYPAD_A, RETRO_DEVICE_ID_JOYPAD_L, RETRO_DEVICE_ID_JOYPAD_R,
-    RETRO_DEVICE_ID_JOYPAD_L2, RETRO_DEVICE_ID_JOYPAD_R2 };
 #define BIT(id) (1u << (id))
 #define THR 9000
 
@@ -787,12 +855,12 @@ static int raw(unsigned id) { return jvs_button(0, id) || pad_button(0, id) || p
 
 static void cab_reset(void)
 {
-    gctl = tf_game_controls(&gear_mode, gear_btn, &ngears);
-    gear_idx = gear_hi = 0;
-    start_prev = start_mode = lever_prev = 0;
+    int gm, gb[4], ng;
+    gctl = tf_game_controls(&gm, gb, &ng);
+    start_hold = 0;
     want_exit = 0; vpad = 0;
+    gas_prev = brake_prev = 1;
     memset(pulse, 0, sizeof(pulse));
-    if (gear_mode == 3 && ngears) pulse[btn_id[gear_btn[0]]] = 6;   /* empieza en 1a */
 }
 
 static void cab_update(void)
@@ -811,30 +879,15 @@ static void cab_update(void)
     if (raw(RETRO_DEVICE_ID_JOYPAD_Y)) brake_v = 32767;
     int gas = gas_v > THR, brake = brake_v > THR;
     int up = raw(RETRO_DEVICE_ID_JOYPAD_UP), down = raw(RETRO_DEVICE_ID_JOYPAD_DOWN);
-    int lever = up ? 1 : down ? -1 : 0;
     int st = raw(RETRO_DEVICE_ID_JOYPAD_START);
-    int ui = tf_ui_active();
     u32 v = 0;
 
-    /* START y combinaciones */
-    if (st && !start_prev) {
-        if (brake) start_mode = 2;
-        else if (gas) start_mode = 3;
-        else if (down) start_mode = 4;
-        else if (up) { start_mode = 5; want_exit = 1; }
-        else { start_mode = 1; pulse[RETRO_DEVICE_ID_JOYPAD_SELECT] = 6; }   /* moneda */
-    }
-    if (!st && start_prev) {
-        if (start_mode == 1) pulse[RETRO_DEVICE_ID_JOYPAD_START] = 6;
-        start_mode = 0;
-    }
-    start_prev = st;
-    if (st && start_mode == 2) v |= BIT(RETRO_DEVICE_ID_JOYPAD_L2) | BIT(RETRO_DEVICE_ID_JOYPAD_R2);
-    if (st && start_mode == 3) v |= BIT(RETRO_DEVICE_ID_JOYPAD_X);
-    if (st && start_mode == 4) v |= BIT(RETRO_DEVICE_ID_JOYPAD_A);
+    /* Start mantenido 3 s: volver al selector */
+    start_hold = st ? start_hold + 1 : 0;
+    if (start_hold == 180) want_exit = 1;
 
-    if (ui) {
-        /* menu de MAME: palanca arriba/abajo, volante izquierda/derecha, acelerador = aceptar, freno = volver.
+    if (tf_ui_active()) {
+        /* menu del MAME: palanca arriba/abajo, volante izquierda/derecha, acelerador = aceptar, freno = volver.
            Pulsaciones sueltas (MAME repite muy deprisa); si se mantiene, repite cada 8 cuadros tras 30 */
         static int ui_hold[4];
         int ui_in[4] = { up, down, wheel_v < -THR, wheel_v > THR };
@@ -845,35 +898,23 @@ static void cab_update(void)
             int n = ui_hold[i]++;
             if (n == 0 || (n >= 30 && (n - 30) % 8 == 0)) pulse[ui_id[i]] = 2;
         }
-        /* en este nucleo: UI_SELECT = boton 4 (A), UI_CANCEL = boton 1 (B) */
-        if (gas && !gas_prev && !st) pulse[RETRO_DEVICE_ID_JOYPAD_A] = 2;       /* aceptar */
-        if (brake && !brake_prev && !st) pulse[RETRO_DEVICE_ID_JOYPAD_B] = 2;   /* volver */
+        if (gas && !gas_prev && !st) pulse[RETRO_DEVICE_ID_JOYPAD_L] = 2;     /* aceptar (UI Select) */
+        if (brake && !brake_prev && !st) pulse[RETRO_DEVICE_ID_JOYPAD_R] = 2; /* volver (UI Cancel) */
+        if (st) {   /* freno + Start cierra el menu */
+            v |= BIT(RETRO_DEVICE_ID_JOYPAD_START);
+            if (brake) v |= BIT(RETRO_DEVICE_ID_JOYPAD_Y);
+        }
     } else {
-        int g1 = gear_mode ? gear_btn[0] : 0;
         if (!(gctl & 4)) {   /* volante digital */
             if (wheel_v < -THR) v |= BIT(RETRO_DEVICE_ID_JOYPAD_LEFT);
             if (wheel_v > THR) v |= BIT(RETRO_DEVICE_ID_JOYPAD_RIGHT);
         }
-        if (gas && g1 != 1) v |= BIT(RETRO_DEVICE_ID_JOYPAD_B);
-        if (brake && g1 != 2) v |= BIT(RETRO_DEVICE_ID_JOYPAD_Y);
-        if (!st) {
-            if (gear_mode == 1) {            /* boton que alterna alta/baja */
-                if (lever == 1 && lever_prev != 1 && !gear_hi) { pulse[btn_id[g1]] = 6; gear_hi = 1; }
-                if (lever == -1 && lever_prev != -1 && gear_hi) { pulse[btn_id[g1]] = 6; gear_hi = 0; }
-            } else if (gear_mode == 2) {     /* boton mantenido = marcha alta */
-                if (lever == 1) gear_hi = 1;
-                if (lever == -1) gear_hi = 0;
-                if (gear_hi) v |= BIT(btn_id[g1]);
-            } else if (gear_mode == 3) {     /* un boton por marcha */
-                if (lever == 1 && lever_prev != 1 && gear_idx < ngears - 1) pulse[btn_id[gear_btn[++gear_idx]]] = 6;
-                if (lever == -1 && lever_prev != -1 && gear_idx > 0) pulse[btn_id[gear_btn[--gear_idx]]] = 6;
-            } else {
-                if (up) v |= BIT(RETRO_DEVICE_ID_JOYPAD_UP);
-                if (down && !(gctl & 2)) v |= BIT(RETRO_DEVICE_ID_JOYPAD_DOWN);  /* abajo = freno en MAME */
-            }
-        }
+        if (gas) v |= BIT(RETRO_DEVICE_ID_JOYPAD_B);
+        if (brake) v |= BIT(RETRO_DEVICE_ID_JOYPAD_Y);
+        if (up) v |= BIT(RETRO_DEVICE_ID_JOYPAD_X);
+        if (down) v |= BIT(RETRO_DEVICE_ID_JOYPAD_A);
+        if (st) v |= BIT(RETRO_DEVICE_ID_JOYPAD_START);
     }
-    lever_prev = lever;
     gas_prev = gas; brake_prev = brake;
     for (int i = 0; i < 16; i++)
         if (pulse[i]) { v |= BIT(i); pulse[i]--; }
@@ -977,34 +1018,17 @@ static int menu(void)
     static int sel;
     int prev = ~0, delay = 0;
     for (;;) {
-        { struct mallinfo mi = mallinfo();
-          printf("\x1b[2J\x1b[2;2H mame2003 (0.78) Triforce   memoria libre %u KB (en uso %u KB)  ARAM %u KB\n",
-               mem_free_kb(), (u32)mi.uordblks >> 10, (aram_end - aram_base) >> 10); }
-        { const u8 *r = (const u8 *)si_in;
-        printf("  JVS: %s (%d)  analogico: %s  [%02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x]\n\n",
-               jvs_ok ? "si" : "no", jvs_stage, jvs_analog ? "si" : "no",
-               r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8], r[9], r[10], r[11]); }
+        printf("\x1b[2J\x1b[2;2H mame2003 (0.78) Triforce\n\n");
         int top = sel > 14 ? sel - 14 : 0;
         for (int i = top; i < ngames && i < top + 18; i++)
             printf(" %s %-9s %.36s\n", i == sel ? ">" : " ", names[i], descs[i]);
         if (!ngames) printf("  No hay ROMs en dimm:/MAME/ROMS\n");
-        printf("\n  arriba/abajo: elegir   START o boton 1: jugar\n");
-        printf("  en juego: palanca arriba + START = salir   freno + START = menu MAME\n");
+        printf("\n  palanca: elegir   START o acelerador: jugar\n");
+        printf("  en juego: START 3 s = volver aqui   freno + START = menu MAME\n");
         if (ngames) draw_snap(sel);
         for (int fr = 0;; fr++) {
             VIDEO_WaitVSync();
             int b = menu_buttons();
-            if (!(fr & 15)) {   /* estado del JVS en vivo (diagnostico en la placa real) */
-                const u8 *r = (const u8 *)si_in;
-                printf("\x1b[4;1H  JVS: %s (%d)  analogico: %s  [%02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x] %02x %02x %02x  ",
-                       jvs_ok ? "si" : "no", jvs_stage, jvs_analog ? "si" : "no",
-                       r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8], r[9], r[10], r[11],
-                       jvs_sys, jvs_p1[0], jvs_p1[1]);
-                printf("\x1b[5;1H  SI %u/%u/%u  DIMM %u/%u/%u  RST %u/%08x  CVR %x   ", jvs_nok, jvs_nto, jvs_nrej, mb_reads, mb_errs, mb_changes, rst_seen, *(volatile u32 *)0xCC003000, DI[1]);
-                printf("\x1b[27;1H  BZ %d p%u %08x  %u/%u  [%02x %02x %02x %02x %02x %02x %02x %02x]   ", bz_st, bz_param, bz_base, bz_n, bz_pk,
-                       bz_last[0], bz_last[1], bz_last[2], bz_last[3], bz_last[4], bz_last[5], bz_last[6], bz_last[7]);
-
-            }
             int pressed = b & ~prev;
             if (b && b == prev && ++delay > 20) { pressed = b; delay = 16; }
             if (b != prev) delay = 0;
@@ -1179,8 +1203,9 @@ int main(void)
     VIDEO_Flush();
     VIDEO_WaitVSync();
     if (rmode->viTVMode & VI_NON_INTERLACE) VIDEO_WaitVSync();
-    /* diagnostico en placa: 2 s de pantalla azul = el video funciona */
-    for (u32 i = 0; i < (u32)rmode->fbWidth * rmode->xfbHeight / 2; i++) ((u32 *)xfb)[i] = 0x29F0296E;
+    /* 2 s en negro antes de seguir: en la placa real hace falta esta espera tras SegaBoot
+       (sin ella se queda en negro); antes era la pantalla azul de diagnostico, ya quitada */
+    for (u32 i = 0; i < (u32)rmode->fbWidth * rmode->xfbHeight / 2; i++) ((u32 *)xfb)[i] = 0x10801080;   /* negro */
     for (int i = 0; i < 120; i++) VIDEO_WaitVSync();
     CON_Init(xfb, 20, 20, rmode->fbWidth, rmode->xfbHeight, rmode->fbWidth * VI_DISPLAY_PIX_SZ);
     tf_mark("video ok");
@@ -1197,7 +1222,11 @@ int main(void)
     tf_mark("fatMount");
     printf("\n  memoria 0x80000000: %08x %08x %08x %08x\n                      %08x %08x %08x %08x\n",
            tf_lowmem[0], tf_lowmem[1], tf_lowmem[2], tf_lowmem[3], tf_lowmem[4], tf_lowmem[5], tf_lowmem[6], tf_lowmem[7]);
-    { bool sy = dimm_sync(); printf("  sincronia con la DIMM: %s  -> %s\n  claves %08x %08x %08x\n", dimm_sync_msg, sy ? "bien" : "MAL", key_a, key_b, key_c); for (int i = 0; i < 180; i++) VIDEO_WaitVSync(); }
+    if (!dimm_sync()) {   /* solo se ve si falla */
+        printf("  sincronia con la DIMM: %s -> MAL\n  claves %08x %08x %08x\n", dimm_sync_msg, key_a, key_b, key_c);
+        for (int i = 0; i < 300; i++) VIDEO_WaitVSync();
+    }
+    for (int i = 0; i < 180; i++) VIDEO_WaitVSync();   /* la pausa de antes tras la sincronia (por si la placa la necesita) */
     printf("\n  montando la DIMM...\n");
     if (!fatMount("dimm", &dimm_io, 0, 8, 64)) {
         printf("  ERROR: no se pudo montar la FAT de la DIMM (offset %#x)\n", FATBASE);
@@ -1261,10 +1290,29 @@ int main(void)
         fps_t0 = 0; fps_val = -1; fps_count = 0;
         cab_reset();
         in_game = 1;
-        for (;;) {
-            retro_run();
-            VIDEO_WaitVSync();
-            if (want_exit) break;   /* palanca arriba + START */
+        {
+            struct retro_system_av_info av;
+            retro_get_system_av_info(&av);
+            float gfps = av.timing.fps > 1 ? av.timing.fps : 60;
+            u64 t0 = gettime();
+            u32 frames = 0, drawn0 = tf_drawn, slow = 0, fast = 0;
+            tf_auto_level = 0; tf_speed_pct = 100; tf_drawn_fps = 0;
+            for (;;) {
+                retro_run();
+                VIDEO_WaitVSync();
+                if (want_exit) break;   /* Start mantenido 3 s */
+                if (++frames < 30) continue;
+                /* cada medio segundo: velocidad real y ajuste del salto automatico (como el MAME original) */
+                u32 ms = ticks_to_millisecs(gettime() - t0);
+                if (!ms) ms = 1;
+                tf_speed_pct = (int)(frames * 1000.0f / ms / gfps * 100 + 0.5f);
+                tf_drawn_fps = (int)((tf_drawn - drawn0) * 1000 / ms);
+                /* lento = por debajo del 97 % de lo que permite el monitor (59,94 Hz) o el propio juego */
+                float efps = frames * 1000.0f / ms, cap = gfps < 59.94f ? gfps : 59.94f;
+                if (efps < cap * 0.97f) { fast = 0; if (++slow >= 1 && tf_auto_level < 11) { if (tf_auto_level < 5) tf_auto_level++; slow = 0; } }
+                else { slow = 0; if (++fast >= 4 && tf_auto_level > 0) { tf_auto_level--; fast = 0; } }
+                frames = 0; drawn0 = tf_drawn; t0 = gettime();
+            }
         }
         in_game = 0;
         retro_unload_game();

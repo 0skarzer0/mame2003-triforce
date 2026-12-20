@@ -6183,11 +6183,111 @@ index f30b751..36a6328 100644
  	}
  
  	/*
+diff --git a/src/inptport.c b/src/inptport.c
+index b1b82dd..61b6e73 100644
+--- a/src/inptport.c
++++ b/src/inptport.c
+@@ -140,13 +140,13 @@ const char ipdn_defaultstrings[][MAX_DEFSTR_LEN] =
+ 
+ struct ipd inputport_defaults[] =
+ {
+-	{ IPT_UI_CONFIGURE,         "Config Menu",			SEQ_DEF_4(KEYCODE_TAB, CODE_OR, JOYCODE_1_BUTTON8, JOYCODE_1_BUTTON7) },
++	{ IPT_UI_CONFIGURE,         "Config Menu",			{ KEYCODE_TAB, CODE_OR, JOYCODE_1_BUTTON2, JOYCODE_1_START, CODE_OR, JOYCODE_1_BUTTON8, JOYCODE_1_BUTTON7, CODE_NONE, CODE_NONE, CODE_NONE, CODE_NONE, CODE_NONE, CODE_NONE, CODE_NONE, CODE_NONE, CODE_NONE } },  /* mueble: freno + Start */
+ 	{ IPT_UI_ON_SCREEN_DISPLAY, "On Screen Display",	SEQ_DEF_1(KEYCODE_TILDE) },
+ 	{ IPT_UI_PAUSE,             "Pause",				SEQ_DEF_1(KEYCODE_P) },
+ 	{ IPT_UI_RESET_MACHINE,     "Reset Game",			SEQ_DEF_1(KEYCODE_F3) },
+ 	{ IPT_UI_SHOW_GFX,          "Show Gfx",				SEQ_DEF_1(KEYCODE_F4) },
+ 	{ IPT_UI_FRAMESKIP_DEC,     "Frameskip Dec",		SEQ_DEF_1(KEYCODE_F8) },
+-	{ IPT_UI_FRAMESKIP_INC,     "Frameskip Inc",		SEQ_DEF_1(KEYCODE_F9) },
++	{ IPT_UI_FRAMESKIP_INC,     "Frameskip Inc",		{ KEYCODE_F9, CODE_OR, JOYCODE_1_BUTTON1, JOYCODE_1_START, CODE_NONE, CODE_NONE, CODE_NONE, CODE_NONE, CODE_NONE, CODE_NONE, CODE_NONE, CODE_NONE, CODE_NONE, CODE_NONE, CODE_NONE, CODE_NONE } },  /* mueble: acelerador + Start */
+ 	{ IPT_UI_THROTTLE,          "Throttle",				SEQ_DEF_1(KEYCODE_F10) },
+ 	{ IPT_UI_SHOW_FPS,          "Show FPS",				SEQ_DEF_5(KEYCODE_F11, CODE_NOT, KEYCODE_LCONTROL, CODE_NOT, KEYCODE_LSHIFT) },
+ 	{ IPT_UI_SHOW_PROFILER,     "Show Profiler",		SEQ_DEF_2(KEYCODE_F11, KEYCODE_LSHIFT) },
+@@ -159,8 +159,8 @@ struct ipd inputport_defaults[] =
+ 	{ IPT_UI_DOWN,              "UI Down",				SEQ_DEF_3(KEYCODE_DOWN, CODE_OR, JOYCODE_1_DOWN) },
+ 	{ IPT_UI_LEFT,              "UI Left",				SEQ_DEF_3(KEYCODE_LEFT, CODE_OR, JOYCODE_1_LEFT) },
+ 	{ IPT_UI_RIGHT,             "UI Right",				SEQ_DEF_3(KEYCODE_RIGHT, CODE_OR, JOYCODE_1_RIGHT) },
+-	{ IPT_UI_SELECT,            "UI Select",			SEQ_DEF_3(KEYCODE_ENTER, CODE_OR, JOYCODE_1_BUTTON4) },
+-	{ IPT_UI_CANCEL,            "UI Cancel",			SEQ_DEF_3(KEYCODE_ESC, CODE_OR, JOYCODE_1_BUTTON1) },
++	{ IPT_UI_SELECT,            "UI Select",			SEQ_DEF_3(KEYCODE_ENTER, CODE_OR, JOYCODE_1_BUTTON5) },  /* mueble: lo pulsa el acelerador dentro del menu */
++	{ IPT_UI_CANCEL,            "UI Cancel",			SEQ_DEF_3(KEYCODE_ESC, CODE_OR, JOYCODE_1_BUTTON6) },  /* mueble: lo pulsa el freno dentro del menu */
+ 	{ IPT_UI_PAN_UP,            "Pan Up",				SEQ_DEF_3(KEYCODE_PGUP, CODE_NOT, KEYCODE_LSHIFT) },
+ 	{ IPT_UI_PAN_DOWN,          "Pan Down",				SEQ_DEF_3(KEYCODE_PGDN, CODE_NOT, KEYCODE_LSHIFT) },
+ 	{ IPT_UI_PAN_LEFT,          "Pan Left",				SEQ_DEF_2(KEYCODE_PGUP, KEYCODE_LSHIFT) },
+@@ -172,7 +172,7 @@ struct ipd inputport_defaults[] =
+ 	{ IPT_UI_WATCH_VALUE,		"Watch Value",			SEQ_DEF_1(KEYCODE_W) },
+ 	{ IPT_UI_EDIT_CHEAT,		"Edit Cheat",			SEQ_DEF_1(KEYCODE_E) },
+ 	{ IPT_UI_TOGGLE_CROSSHAIR,	"Toggle Crosshair",		SEQ_DEF_1(KEYCODE_F1) },
+-	{ IPT_START1, "1 Player Start",  SEQ_DEF_3(KEYCODE_1, CODE_OR, JOYCODE_1_START) },
++	{ IPT_START1, "1 Player Start",  { KEYCODE_1, CODE_OR, JOYCODE_1_START, CODE_NOT, JOYCODE_1_BUTTON1, CODE_NOT, JOYCODE_1_BUTTON2, CODE_NOT, JOYCODE_1_BUTTON3, CODE_NOT, JOYCODE_1_BUTTON4, CODE_NONE, CODE_NONE, CODE_NONE, CODE_NONE, CODE_NONE } },  /* mueble: Start solo */
+ 	{ IPT_START2, "2 Players Start", SEQ_DEF_3(KEYCODE_2, CODE_OR, JOYCODE_2_START) },
+ 	{ IPT_START3, "3 Players Start", SEQ_DEF_3(KEYCODE_3, CODE_OR, JOYCODE_3_START) },
+ 	{ IPT_START4, "4 Players Start", SEQ_DEF_3(KEYCODE_4, CODE_OR, JOYCODE_4_START) },
+@@ -180,7 +180,7 @@ struct ipd inputport_defaults[] =
+ 	{ IPT_START6, "6 Players Start", SEQ_DEF_0 },
+ 	{ IPT_START7, "7 Players Start", SEQ_DEF_0 },
+ 	{ IPT_START8, "8 Players Start", SEQ_DEF_0 },
+-	{ IPT_COIN1,  "Coin 1",          SEQ_DEF_3(KEYCODE_5, CODE_OR, JOYCODE_1_SELECT) },
++	{ IPT_COIN1,  "Coin 1",          { KEYCODE_5, CODE_OR, JOYCODE_1_SELECT, CODE_OR, JOYCODE_1_START, CODE_NOT, JOYCODE_1_BUTTON1, CODE_NOT, JOYCODE_1_BUTTON2, CODE_NOT, JOYCODE_1_BUTTON3, CODE_NOT, JOYCODE_1_BUTTON4, CODE_NONE, CODE_NONE, CODE_NONE } },  /* mueble: Start solo = tambien moneda */
+ 	{ IPT_COIN2,  "Coin 2",          SEQ_DEF_3(KEYCODE_6, CODE_OR, JOYCODE_2_SELECT) },
+ 	{ IPT_COIN3,  "Coin 3",          SEQ_DEF_3(KEYCODE_7, CODE_OR, JOYCODE_3_SELECT) },
+ 	{ IPT_COIN4,  "Coin 4",          SEQ_DEF_3(KEYCODE_8, CODE_OR, JOYCODE_4_SELECT) },
+@@ -198,14 +198,14 @@ struct ipd inputport_defaults[] =
+ 	{ IPT_TILT,   "Tilt",            SEQ_DEF_0 },
+ #endif
+ 
+-	{ IPT_JOYSTICK_UP         | IPF_PLAYER1, "P1 Up",          SEQ_DEF_3(KEYCODE_UP, CODE_OR, JOYCODE_1_UP)    },
+-	{ IPT_JOYSTICK_DOWN       | IPF_PLAYER1, "P1 Down",        SEQ_DEF_3(KEYCODE_DOWN, CODE_OR, JOYCODE_1_DOWN)  },
++	{ IPT_JOYSTICK_UP         | IPF_PLAYER1, "P1 Up",          { KEYCODE_UP, CODE_OR, JOYCODE_1_BUTTON3, JOYCODE_1_START, CODE_NONE, CODE_NONE, CODE_NONE, CODE_NONE, CODE_NONE, CODE_NONE, CODE_NONE, CODE_NONE, CODE_NONE, CODE_NONE, CODE_NONE, CODE_NONE } },  /* mueble: palanca arriba + Start */
++	{ IPT_JOYSTICK_DOWN       | IPF_PLAYER1, "P1 Down",        { KEYCODE_DOWN, CODE_OR, JOYCODE_1_BUTTON4, JOYCODE_1_START, CODE_NONE, CODE_NONE, CODE_NONE, CODE_NONE, CODE_NONE, CODE_NONE, CODE_NONE, CODE_NONE, CODE_NONE, CODE_NONE, CODE_NONE, CODE_NONE } },  /* mueble: palanca abajo + Start */
+ 	{ IPT_JOYSTICK_LEFT       | IPF_PLAYER1, "P1 Left",        SEQ_DEF_3(KEYCODE_LEFT, CODE_OR, JOYCODE_1_LEFT)  },
+ 	{ IPT_JOYSTICK_RIGHT      | IPF_PLAYER1, "P1 Right",       SEQ_DEF_3(KEYCODE_RIGHT, CODE_OR, JOYCODE_1_RIGHT) },
+ 	{ IPT_BUTTON1             | IPF_PLAYER1, "P1 Button 1",    SEQ_DEF_5(KEYCODE_LCONTROL, CODE_OR, JOYCODE_1_BUTTON1, CODE_OR, JOYCODE_MOUSE_1_BUTTON1) },
+ 	{ IPT_BUTTON2             | IPF_PLAYER1, "P1 Button 2",    SEQ_DEF_5(KEYCODE_LALT, CODE_OR, JOYCODE_1_BUTTON2, CODE_OR, JOYCODE_MOUSE_1_BUTTON3) },
+-	{ IPT_BUTTON3             | IPF_PLAYER1, "P1 Button 3",    SEQ_DEF_5(KEYCODE_SPACE, CODE_OR, JOYCODE_1_BUTTON3, CODE_OR, JOYCODE_MOUSE_1_BUTTON2) },
+-	{ IPT_BUTTON4             | IPF_PLAYER1, "P1 Button 4",    SEQ_DEF_3(KEYCODE_LSHIFT, CODE_OR, JOYCODE_1_BUTTON4) },
++	{ IPT_BUTTON3             | IPF_PLAYER1, "P1 Button 3",    { KEYCODE_SPACE, CODE_OR, JOYCODE_1_BUTTON3, CODE_NOT, JOYCODE_1_START, CODE_NONE, CODE_NONE, CODE_NONE, CODE_NONE, CODE_NONE, CODE_NONE, CODE_NONE, CODE_NONE, CODE_NONE, CODE_NONE, CODE_NONE } },  /* mueble: palanca arriba */
++	{ IPT_BUTTON4             | IPF_PLAYER1, "P1 Button 4",    { KEYCODE_LSHIFT, CODE_OR, JOYCODE_1_BUTTON4, CODE_NOT, JOYCODE_1_START, CODE_NONE, CODE_NONE, CODE_NONE, CODE_NONE, CODE_NONE, CODE_NONE, CODE_NONE, CODE_NONE, CODE_NONE, CODE_NONE, CODE_NONE } },  /* mueble: palanca abajo */
+ 	{ IPT_BUTTON5             | IPF_PLAYER1, "P1 Button 5",    SEQ_DEF_3(KEYCODE_Z, CODE_OR, JOYCODE_1_BUTTON5) },
+ 	{ IPT_BUTTON6             | IPF_PLAYER1, "P1 Button 6",    SEQ_DEF_3(KEYCODE_X, CODE_OR, JOYCODE_1_BUTTON6) },
+ 	{ IPT_BUTTON7             | IPF_PLAYER1, "P1 Button 7",    SEQ_DEF_3(KEYCODE_C, CODE_OR, JOYCODE_1_BUTTON7) },
 diff --git a/src/libretro/joystick.c b/src/libretro/joystick.c
-index e69e3a3..15e7c14 100644
+index e69e3a3..41691df 100644
 --- a/src/libretro/joystick.c
 +++ b/src/libretro/joystick.c
-@@ -86,6 +86,9 @@ void osd_lightgun_read(int player, int *deltax, int *deltay)
+@@ -30,9 +30,30 @@
+     {"RetroMouse" #INDEX " Left Click", ((INDEX - 1) * 18) + 16, JOYCODE_MOUSE_##INDEX##_BUTTON1}, \
+     {"RetroMouse" #INDEX " Right Click", ((INDEX - 1) * 18) + 17, JOYCODE_MOUSE_##INDEX##_BUTTON2}
+ 
++/* triforce: el jugador 1 es el mueble (Crazy Taxi); cada mando llega por separado y se llama por su nombre */
++#define EMIT_MUEBLE \
++    {"Volante izq", RETRO_DEVICE_ID_JOYPAD_LEFT, JOYCODE_1_LEFT}, \
++    {"Volante der", RETRO_DEVICE_ID_JOYPAD_RIGHT, JOYCODE_1_RIGHT}, \
++    {"Arriba (menu)", RETRO_DEVICE_ID_JOYPAD_UP, JOYCODE_1_UP}, \
++    {"Abajo (menu)", RETRO_DEVICE_ID_JOYPAD_DOWN, JOYCODE_1_DOWN}, \
++    {"Acelerador", RETRO_DEVICE_ID_JOYPAD_B, JOYCODE_1_BUTTON1}, \
++    {"Freno", RETRO_DEVICE_ID_JOYPAD_Y, JOYCODE_1_BUTTON2}, \
++    {"Palanca arriba", RETRO_DEVICE_ID_JOYPAD_X, JOYCODE_1_BUTTON3}, \
++    {"Palanca abajo", RETRO_DEVICE_ID_JOYPAD_A, JOYCODE_1_BUTTON4}, \
++    {"Aceptar (menu)", RETRO_DEVICE_ID_JOYPAD_L, JOYCODE_1_BUTTON5}, \
++    {"Volver (menu)", RETRO_DEVICE_ID_JOYPAD_R, JOYCODE_1_BUTTON6}, \
++    {"RetroPad1 L2", RETRO_DEVICE_ID_JOYPAD_L2, JOYCODE_1_BUTTON7}, \
++    {"RetroPad1 R2", RETRO_DEVICE_ID_JOYPAD_R2, JOYCODE_1_BUTTON8}, \
++    {"RetroPad1 L3", RETRO_DEVICE_ID_JOYPAD_L3, JOYCODE_1_BUTTON9}, \
++    {"RetroPad1 R3", RETRO_DEVICE_ID_JOYPAD_R3, JOYCODE_1_BUTTON10}, \
++    {"Start", RETRO_DEVICE_ID_JOYPAD_START, JOYCODE_1_START}, \
++    {"Moneda (menu)", RETRO_DEVICE_ID_JOYPAD_SELECT, JOYCODE_1_SELECT}, \
++    {"RetroMouse1 Left Click", 16, JOYCODE_MOUSE_1_BUTTON1}, \
++    {"RetroMouse1 Right Click", 17, JOYCODE_MOUSE_1_BUTTON2}
++
+ struct JoystickInfo jsItems[] =
+ {
+-    EMIT_RETRO_PAD(1),
++    EMIT_MUEBLE,
+     EMIT_RETRO_PAD(2),
+     EMIT_RETRO_PAD(3),
+     EMIT_RETRO_PAD(4),
+@@ -86,6 +107,9 @@ void osd_lightgun_read(int player, int *deltax, int *deltay)
  
  void osd_trak_read(int player, int *deltax, int *deltay)
  {
@@ -6197,7 +6297,7 @@ index e69e3a3..15e7c14 100644
  }
  
  void osd_analogjoy_read(int player,int analog_axis[MAX_ANALOG_AXES], InputCode analogjoy_input[MAX_ANALOG_AXES])
-@@ -93,8 +96,7 @@ void osd_analogjoy_read(int player,int analog_axis[MAX_ANALOG_AXES], InputCode a
+@@ -93,8 +117,7 @@ void osd_analogjoy_read(int player,int analog_axis[MAX_ANALOG_AXES], InputCode a
      int i;
      for (i = 0; i < MAX_ANALOG_AXES; i ++)
      {
@@ -6208,10 +6308,20 @@ index e69e3a3..15e7c14 100644
  
      analogjoy_input[0] = IPT_AD_STICK_X;
 diff --git a/src/libretro/libretro.c b/src/libretro/libretro.c
-index 59374f3..0bd51df 100644
+index 59374f3..bb604ef 100644
 --- a/src/libretro/libretro.c
 +++ b/src/libretro/libretro.c
-@@ -345,7 +345,7 @@ bool retro_load_game(const struct retro_game_info *game)
+@@ -291,7 +291,9 @@ void retro_run (void)
+    const struct KeyboardInfo *thisInput;
+ #endif
+    bool updated = false;
++   extern void tf_frame_begin(void);
+ 
++   tf_frame_begin();
+    poll_cb();
+ 
+    if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE, &updated) && updated)
+@@ -345,7 +347,7 @@ bool retro_load_game(const struct retro_game_info *game)
      // Find game index
      driverIndex = getDriverIndex(game->path);
      
@@ -6220,8 +6330,18 @@ index 59374f3..0bd51df 100644
      {
          fallbackDir = strdup(game->path);
          
+@@ -383,6 +385,9 @@ bool retro_load_game(const struct retro_game_info *game)
+         }
+ 
+         environ_cb(RETRO_ENVIRONMENT_SET_ROTATION, &rotateMode);
++        /* triforce: el juego se pinta sin girar y lo gira el frontal; la interfaz del MAME se pinta girada al reves
++           que el juego para que, tras el giro del frontal, se lea derecha en los verticales */
++        options.ui_orientation = rotateMode == 1 ? ROT270 : rotateMode == 2 ? ROT180 : rotateMode == 3 ? ROT90 : ROT0;
+ 
+         // Boot the emulator
+         return run_game(driverIndex) == 0;
 diff --git a/src/libretro/video.c b/src/libretro/video.c
-index f91ed9e..b7477d5 100644
+index f91ed9e..237512a 100644
 --- a/src/libretro/video.c
 +++ b/src/libretro/video.c
 @@ -64,7 +64,9 @@ int osd_create_display(const struct osd_create_params *params, UINT32 *rgb_compo
@@ -6235,6 +6355,41 @@ index f91ed9e..b7477d5 100644
     }
  
     return 0;
+@@ -92,19 +94,25 @@ static const int frameskip_table[12][12] = { { 0,0,0,0,0,0,0,0,0,0,0,0 },
+ 	                                                                    { 0,1,1,1,1,1,0,1,1,1,1,1 },
+ 	                                                                    { 0,1,1,1,1,1,1,1,1,1,1,1 } };
+ static unsigned frameskip_counter = 0;
+-int frameskip = 0;
++/* triforce: frameskip -1 = automatico (el nivel lo ajusta el frontal en tf_auto_level segun la velocidad).
++   La decision se toma una vez por cuadro: osd_skip_this_frame se llama varias veces en cada cuadro. */
++int frameskip = -1;
++int tf_auto_level = 0, tf_speed_pct = 100, tf_drawn_fps = 0;
++static int tf_skip_now;
+ 
+-int osd_skip_this_frame(void)
++void tf_frame_begin(void)
+ {
+-   int ret;
+-   if (frameskip_counter >= 11)
++   int lvl = frameskip < 0 ? tf_auto_level : frameskip;
++   if (lvl < 0) lvl = 0;
++   if (lvl > 11) lvl = 11;
++   if (frameskip_counter >= 12)
+       frameskip_counter = 0;
++   tf_skip_now = frameskip_table[lvl][frameskip_counter++];
++}
+ 
+-   ret = frameskip_table[frameskip][frameskip_counter];
+-
+-   frameskip_counter++;
+-
+-   return ret;
++int osd_skip_this_frame(void)
++{
++   return tf_skip_now;
+ }
+ 
+ void osd_update_video_and_audio(struct mame_display *display)
 diff --git a/src/mame-memory.c b/src/mame-memory.c
 index 34672c2..88ac8e1 100644
 --- a/src/mame-memory.c
@@ -6720,10 +6875,29 @@ index 9ed760a..0d9c082 100644
  	{
  		tilemap_set_scrollx( tilemap, 0, startx >> 16 );
 diff --git a/src/usrintrf.c b/src/usrintrf.c
-index 2b09822..59f739a 100644
+index 2b09822..5122bf4 100644
 --- a/src/usrintrf.c
 +++ b/src/usrintrf.c
-@@ -3931,3 +3931,52 @@ static void pause_action_showgamewarnings(void)
+@@ -3745,6 +3745,18 @@ int handle_user_interface(struct mame_bitmap *bitmap)
+ 	game_paused = 0;
+ #endif
+ 
++	/* triforce: salto de cuadros (auto, 0..5) y su indicador arriba a la derecha, como el de MAME */
++	{
++		extern int frameskip, tf_auto_level, tf_speed_pct, tf_drawn_fps;
++		char fsbuf[48];
++		if (input_ui_pressed(IPT_UI_FRAMESKIP_INC))
++			frameskip = frameskip < 0 ? 0 : (frameskip >= 5 ? -1 : frameskip + 1);
++		sprintf(fsbuf, "%s%2d%4d%%%4d/%d fps", frameskip < 0 ? "auto" : "fskp",
++				frameskip < 0 ? tf_auto_level : frameskip, tf_speed_pct, tf_drawn_fps,
++				(int)(Machine->drv->frames_per_second + 0.5));
++		ui_text(bitmap, fsbuf, uirotwidth - (int)strlen(fsbuf) * uirotcharwidth, 0);
++	}
++
+ 	/* show popup message if any */
+ 	if (messagecounter > 0)
+ 	{
+@@ -3931,3 +3943,52 @@ static void pause_action_showgamewarnings(void)
          pause_action = pause_action_start_emulator;    
      }
  }
